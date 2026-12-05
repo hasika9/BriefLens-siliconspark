@@ -40,8 +40,8 @@ Main file: app.py. In the app's Secrets box add:
 ## Team contribution (fill in honestly)
 | Member | What I actually did |
 |---|---|
-| Lakshmi Sruthi Viswanadha | |
-| Hasika Dasari | |
+| Lakshmi Sruthi Viswanadha | |Research and Design Lead |
+| Hasika Dasari | |Prototype and Presentation Lead |
 
 ## User testing (fill in with real results only)
 | Date | Tester (role) | Request tried | What worked | What confused them | Change made |
