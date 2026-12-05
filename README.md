@@ -37,11 +37,11 @@ Main file: app.py. In the app's Secrets box add:
     GEMINI_API_KEY = "your-key"
     APP_PASSCODE = "your-passcode"
 
-## Team contribution (fill in honestly)
-| Member | What I actually did |
-|---|---|
-| Lakshmi Sruthi Viswanadha | |Research and Design Lead |
-| Hasika Dasari | |Prototype and Presentation Lead |
+## Team contribution
+| Member | Role | What I actually did |
+|---|---|---|
+| Lakshmi Sruthi Viswanadha | Research and Design Lead | Designed the workflow, installed and ran the app, tried sample requests |
+| Hasika Dasari | Prototype and Presentation Lead | Set up the GitHub repository |
 
 ## User testing (fill in with real results only)
 | Date | Tester (role) | Request tried | What worked | What confused them | Change made |
