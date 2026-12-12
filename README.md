@@ -4,7 +4,7 @@ Turns a vague client request into a clear brief. Every Confirmed point is quoted
 and a person approves it. **One request, two views:** a client view and a private team view.
 
 ## Try it in 2 minutes (no key needed)
-1. Open the live app link and enter the team passcode (given in the submission).
+1. Open the live app link.
 2. Turn on **Sample mode** and click **Review request**.
 3. Tick **The quote supports this point**, then click **Next** through steps 3 and 4.
 
