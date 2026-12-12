@@ -1,9 +1,11 @@
 import html
 import os
+import time
 
 import streamlit as st
 
 import logic
+import pdf
 import store
 
 st.set_page_config(page_title="BriefLens", page_icon="🔍", layout="wide")
@@ -37,6 +39,8 @@ html, body, [class*="css"], .stApp {font-family: 'Inter', system-ui, sans-serif;
         background: #eceefa; border-radius: 0 8px 8px 0; color: #23264a; font-style: italic;}
 .pill {display: inline-block; padding: .25rem .8rem .25rem .4rem; border-radius: 999px; margin: .15rem .4rem .15rem 0;
        background: #fff; border: 1px solid #e3e5f3; font-size: .85rem;}
+.unconf {display: inline-block; padding: .1rem .7rem; border-radius: 999px; border: 1px dashed #c9a24a;
+         background: #fbf5e4; color: #6b4a00; font-size: .78rem; font-weight: 600;}
 .planned {display: inline-block; padding: .1rem .7rem; border-radius: 999px; border: 1px dashed #9aa0d6;
           background: #f3f4fc; color: #4b5199; font-size: .78rem; font-weight: 600;}
 div[data-testid="stRadio"] label {font-weight: 600;}
@@ -55,6 +59,9 @@ def secret(name):
         return st.secrets[name]
     except Exception:  # no secrets file, or name not set
         return os.getenv(name)
+
+
+store.DATABASE_URL = secret("DATABASE_URL") or ""
 
 
 def hero(title, sub):
@@ -81,7 +88,11 @@ def app_url():
 def client_view(token):
     """What the client sees: only the questions, nothing from the team."""
     hero("💬 A few quick questions", "Pick the closest answer. It takes about two minutes.")
-    form = store.get_form(token)
+    try:
+        form = store.get_form(token)
+    except Exception:
+        st.error("The form could not be loaded right now. Please try again in a minute.")
+        return
     if form is None:
         st.error("This link is not valid, or the form was deleted.")
         return
@@ -107,10 +118,16 @@ def client_view(token):
             answers[field] = other if choice == OTHER else choice
         if problem:
             st.warning("Please answer every question. If you chose Other, write your answer.")
-        elif store.save_answers(token, answers):
-            st.rerun()
         else:
-            st.error("These answers could not be saved. Please ask your contact for a new link.")
+            try:
+                saved = store.save_answers(token, answers)
+            except Exception:
+                st.error("Your answers could not be saved right now. Please try again in a minute.")
+                return
+            if saved:
+                st.rerun()
+            else:
+                st.error("These answers could not be saved. Please ask your contact for a new link.")
 
 
 token = st.query_params.get("form")
@@ -129,16 +146,26 @@ if passcode and st.text_input("Team passcode", type="password") != str(passcode)
     st.stop()
 
 # Streamlit forgets widgets that are not on screen, so keep these between steps.
-for _name in ("request", "sample"):
+for _name in ("request", "sample", "newdec"):
     if _name in st.session_state:
         st.session_state[_name] = st.session_state[_name]
 
 st.session_state.setdefault("step", STEPS[0])
 st.session_state.setdefault("run", 0)
+st.session_state.setdefault("helper", {})
+st.session_state.setdefault("decided", {})
+st.session_state.setdefault("extra", [])
 
 
 def sample_toggled():
     st.session_state.request = logic.SAMPLE_REQUEST if st.session_state.sample else ""
+
+
+def reset_review():
+    for name in ("review", "source", "form_token", "request_id", "confirm_delete"):
+        st.session_state.pop(name, None)
+    st.session_state.helper, st.session_state.decided, st.session_state.extra = {}, {}, []
+    st.query_params.pop("r", None)
 
 
 def review_clicked():
@@ -147,23 +174,26 @@ def review_clicked():
     st.session_state.message = ""
     if not request.strip():
         st.session_state.message = "Paste a request first."
+    elif len(request) > logic.MAX_REQUEST:
+        st.session_state.message = f"The request is too long. Please keep it under {logic.MAX_REQUEST} characters."
     elif not sample and not key:
         st.session_state.message = "No GEMINI_API_KEY set. See README, or turn on Sample mode."
     else:
         try:
             raw = logic.SAMPLE_ITEMS if sample else logic.ask_ai(request, key)
-            st.session_state.review = logic.check_items(raw, request)
-            st.session_state.source = request
-            st.session_state.run += 1
-            st.session_state.pop("form_token", None)
-            st.session_state.step = STEPS[1]
+            reviewed = logic.check_items(raw, request)
         except Exception as error:  # keep the pasted text and allow retry
             st.session_state.message = f"The AI review failed. Please try again. ({type(error).__name__})"
+            return
+        reset_review()
+        st.session_state.review = reviewed
+        st.session_state.source = request
+        st.session_state.run += 1
+        st.session_state.step = STEPS[1]
 
 
 def clear_clicked():
-    for name in ("review", "source", "form_token"):
-        st.session_state.pop(name, None)
+    reset_review()
     st.session_state.step = STEPS[0]
 
 
@@ -171,13 +201,92 @@ def go(step):
     st.session_state.step = step
 
 
+def open_saved(request_id):
+    try:
+        record = store.get_request(request_id)
+    except Exception:
+        record = None
+    if not record or not isinstance(record["data"].get("items"), list):
+        st.session_state.message = "That saved request could not be opened. It may have been deleted."
+        st.query_params.pop("r", None)
+        return
+    data = record["data"]
+    reset_review()
+    st.session_state.request, st.session_state.sample = record["request"], False
+    st.session_state.review, st.session_state.source = data["items"], record["request"]
+    st.session_state.helper = data.get("helper", {})
+    st.session_state.decided = data.get("decided", {})
+    st.session_state.extra = data.get("extra", [])
+    if record["form_token"]:
+        st.session_state.form_token = record["form_token"]
+    st.session_state.request_id = request_id
+    st.query_params["r"] = request_id
+    st.session_state.run += 1
+    st.session_state.step = STEPS[1]
+    st.session_state.message = ""
+
+
+def ask_delete(request_id):
+    st.session_state.confirm_delete = request_id
+
+
+def cancel_delete():
+    st.session_state.pop("confirm_delete", None)
+
+
+def delete_saved(request_id):
+    try:
+        store.delete_request(request_id)
+    except Exception:
+        st.session_state.message = "The saved request could not be deleted. Please try again."
+        return
+    if st.session_state.get("request_id") == request_id:
+        reset_review()
+        st.session_state.step = STEPS[0]
+    st.session_state.pop("confirm_delete", None)
+
+
+# Open a saved request after a page refresh (the link keeps ?r=<id>).
+if "restored" not in st.session_state:
+    st.session_state.restored = True
+    if st.query_params.get("r") and "review" not in st.session_state:
+        open_saved(str(st.query_params["r"]))
+
+# ------------------------------------------------------------ saved requests
+with st.sidebar:
+    st.markdown("### 📚 Saved requests")
+    st.caption("✅ Kept permanently." if store.is_permanent()
+               else "⏳ Temporary: can be lost when the app restarts.")
+    try:
+        saved_list = store.list_requests()
+    except Exception:
+        saved_list = None
+        st.warning("Saved requests could not be loaded right now.")
+    if saved_list == []:
+        st.caption("Nothing saved yet. Review a request, then click Save.")
+    for rec in saved_list or []:
+        label = " ".join(rec["request"].split())[:40] or "(empty)"
+        with st.container(border=True):
+            st.markdown(f"**{html.escape(label)}**", unsafe_allow_html=True)
+            st.caption(time.strftime("%d %b %Y, %H:%M", time.gmtime(rec["updated"])) + " UTC")
+            if st.session_state.get("confirm_delete") == rec["id"]:
+                st.warning("Delete this request and its client form?")
+                a, b = st.columns(2)
+                a.button("Yes, delete", key=f"yes{rec['id']}", on_click=delete_saved, args=(rec["id"],))
+                b.button("Cancel", key=f"no{rec['id']}", on_click=cancel_delete)
+            else:
+                a, b = st.columns(2)
+                a.button("Open", key=f"open{rec['id']}", on_click=open_saved, args=(rec["id"],))
+                b.button("🗑️ Delete", key=f"del{rec['id']}", on_click=ask_delete, args=(rec["id"],))
+
+save_slot = st.container()
 st.radio("Step", STEPS, horizontal=True, key="step", label_visibility="collapsed")
 step = st.session_state.step
 has_review = "review" in st.session_state
 
 if step == STEPS[0]:
     st.toggle("🧪 Sample mode (hand-written example, no AI)", key="sample", on_change=sample_toggled)
-    st.text_area("Client request", key="request", height=160,
+    st.text_area("Client request", key="request", height=160, max_chars=logic.MAX_REQUEST,
                  placeholder='For example: "Build a modern website for my bakery before Diwali"')
     st.button("🔎 Review request", type="primary", on_click=review_clicked)
     if st.session_state.get("message"):
@@ -187,6 +296,8 @@ if step == STEPS[0]:
 
 elif not has_review:
     st.info("Start with step 1: paste a request and click Review request.")
+    if st.session_state.get("message"):
+        st.error(st.session_state.message)
 
 elif step == STEPS[1]:
     items, run = st.session_state.review, st.session_state.run
@@ -235,10 +346,57 @@ elif step == STEPS[2]:
         st.subheader("🧠 Decisions for the team")
         for i in team:
             st.markdown(f'- {icon(i["field"])} **{i["field"]}**: {i["question"]}')
-        if not team:
-            st.write("None open.")
-        st.markdown('<span class="planned">Planned for Round 3</span> AI options, risks and alternatives for each decision.',
-                    unsafe_allow_html=True)
+        for e in st.session_state.extra:
+            st.markdown(f"- ✏️ **{html.escape(e)}**")
+        if not team and not st.session_state.extra:
+            st.write("None open. You can add one below.")
+        st.text_input("Add a decision to think about (for example: Logo)", key="newdec", max_chars=60)
+
+        def add_decision():
+            text = " ".join(st.session_state.get("newdec", "").split())
+            if text and text not in st.session_state.extra and len(st.session_state.extra) < 5:
+                st.session_state.extra.append(text)
+            st.session_state.newdec = ""
+        st.button("➕ Add decision", on_click=add_decision)
+
+    decisions = logic.decision_list(items, st.session_state.extra)
+    st.subheader("💡 Decision helper")
+    st.markdown('<span class="unconf">AI suggestion · unconfirmed</span> Options and risks to discuss '
+                'with the client. Nothing here goes into the brief as a fact.', unsafe_allow_html=True)
+    if not decisions:
+        st.caption("No open team decisions. Add one above to get suggestions.")
+    elif st.button("💡 Suggest options and risks"):
+        key, sample = secret("GEMINI_API_KEY"), st.session_state.get("sample")
+        if not sample and not key:
+            st.error("No GEMINI_API_KEY set. See README, or turn on Sample mode.")
+        else:
+            try:
+                with st.spinner("Thinking..."):
+                    raw = logic.SAMPLE_HELPER if sample else logic.ask_helper(
+                        st.session_state.source, decisions, key)
+                new = logic.clean_helper(raw, decisions)
+                if new:
+                    st.session_state.helper.update(new)
+                else:
+                    st.warning("The AI gave no usable suggestions. Please try again.")
+            except Exception as error:
+                st.error(f"The suggestions failed. Please try again. ({type(error).__name__})")
+    for d in decisions:
+        h = st.session_state.helper.get(d["field"])
+        if h:
+            with st.container(border=True):
+                st.markdown(f'**{html.escape(d["field"])}** <span class="unconf">unconfirmed</span>',
+                            unsafe_allow_html=True)
+                for a in h["alternatives"]:
+                    st.markdown(f'**{html.escape(a["name"])}**  \n✔ {html.escape(a["good"])}  \n'
+                                f'⚠ {html.escape(a["risk"])}')
+                if h["discuss"]:
+                    st.caption("💬 Ask the client: " + h["discuss"])
+        if d["field"] in st.session_state.helper or d["field"] in st.session_state.extra:
+            st.session_state.decided[d["field"]] = st.text_input(
+                f'Our decision: {d["field"]}', st.session_state.decided.get(d["field"], ""),
+                key=f'dec{run}_{d["field"]}', max_chars=200,
+                help="Write this after talking to the client. It appears only in the team notes.")
 
     st.divider()
     st.subheader("🔗 Client form")
@@ -247,15 +405,26 @@ elif step == STEPS[2]:
     if token is None:
         st.write("Create a private link. The client sees only the questions, with suggested answers.")
         if st.button("🔗 Create client form", type="primary", disabled=not questions):
-            st.session_state.form_token = store.create_form(questions)
-            st.rerun()
+            try:
+                st.session_state.form_token = store.create_form(questions)
+                st.rerun()
+            except Exception:
+                st.error("The form could not be created right now. Please try again.")
+        if not questions:
+            st.caption("There are no open client questions, so no form is needed.")
     else:
         link = f"{app_url()}/?form={token}" if app_url() else f"(your app link)/?form={token}"
         st.success("✅ The form is ready. Send this link to the client.")
         st.code(link, language=None, wrap_lines=True)
-        st.caption("⏳ Forms are kept on the app's temporary disk and can disappear when the app "
-                   "restarts. Use sample data only.")
-        form = store.get_form(token)
+        if not store.is_permanent():
+            st.caption("⏳ Forms are kept on the app's temporary disk and can disappear when the app "
+                       "restarts. Use sample data only.")
+        try:
+            form = store.get_form(token)
+        except Exception:
+            form = None
+            st.warning("The form could not be loaded right now. Click Refresh to try again.")
+            st.button("🔄 Refresh")
         if form is None:
             st.warning("This form is no longer stored.")
         elif form["answers"] is None:
@@ -269,7 +438,8 @@ elif step == STEPS[2]:
                 used = bool(item and item.get("answer"))
                 with st.container(border=True):
                     c1, c2 = st.columns([4, 1], vertical_alignment="center")
-                    c1.markdown(f"{icon(q['field'])} {q['text']}<br/><b>{html.escape(answer)}</b>", unsafe_allow_html=True)
+                    c1.markdown(f"{icon(q['field'])} {html.escape(q['text'])}<br/><b>{html.escape(answer)}</b>",
+                                unsafe_allow_html=True)
                     if used:
                         c2.write("✔ Used")
                     elif c2.button("Use answer", key=f"use{run}_{n}",
@@ -279,9 +449,12 @@ elif step == STEPS[2]:
                             st.rerun()
             st.caption("Used answers become Confirmed. Approve them in step 2 before they reach the brief.")
         if st.button("🗑️ Delete this form and its answers"):
-            store.delete_form(token)
-            st.session_state.pop("form_token")
-            st.rerun()
+            try:
+                store.delete_form(token)
+                st.session_state.pop("form_token")
+                st.rerun()
+            except Exception:
+                st.error("The form could not be deleted right now. Please try again.")
     st.button("Next: brief  →", type="primary", on_click=go, args=(STEPS[3],))
 
 else:
@@ -296,7 +469,8 @@ else:
                               height=420, key=f"brief{run}_{hash(draft)}")
         st.caption("Copy with the icon at the top right of the box.")
         st.code(edited, language=None, wrap_lines=True)
-        st.markdown('<span class="planned">Planned for Round 3</span> Download the client PDF.', unsafe_allow_html=True)
+        st.download_button("⬇️ Download client PDF", pdf.client_pdf(items), "client-brief.pdf",
+                           "application/pdf", key="dl_client")
     with team_tab:
         st.subheader("🔒 Private team notes")
         st.caption("Never shared with the client.")
@@ -308,5 +482,36 @@ else:
                     if i["quote"]:
                         st.markdown(f'<div class="quote">&ldquo;{html.escape(i["quote"])}&rdquo;</div>',
                                     unsafe_allow_html=True)
-        st.markdown('<span class="planned">Planned for Round 3</span> AI risks, alternatives and the team PDF.',
-                    unsafe_allow_html=True)
+        for field, h in st.session_state.helper.items():
+            with st.container(border=True):
+                st.markdown(f'💡 **{html.escape(field)}** <span class="unconf">AI suggestion · unconfirmed</span>',
+                            unsafe_allow_html=True)
+                for a in h["alternatives"]:
+                    st.markdown(f'- **{html.escape(a["name"])}**: {html.escape(a["good"])} '
+                                f'Risk: {html.escape(a["risk"])}')
+                if st.session_state.decided.get(field, "").strip():
+                    st.markdown("✅ **Team decision:** " + html.escape(st.session_state.decided[field]))
+        st.download_button("⬇️ Download team PDF",
+                           pdf.team_pdf(items, st.session_state.source, st.session_state.helper,
+                                        st.session_state.decided),
+                           "team-notes.pdf", "application/pdf", key="dl_team")
+
+# ------------------------------------------------------------------ save bar
+if "review" in st.session_state:
+    with save_slot:
+        c1, c2 = st.columns([1, 3], vertical_alignment="center")
+        if c1.button("💾 Save this review"):
+            try:
+                rid = store.save_request(
+                    st.session_state.source,
+                    {"items": st.session_state.review, "helper": st.session_state.helper,
+                     "decided": st.session_state.decided, "extra": st.session_state.extra},
+                    st.session_state.get("form_token"), st.session_state.get("request_id"))
+                st.session_state.request_id = rid
+                st.query_params["r"] = rid
+                st.session_state.saved_note = "✅ Saved. It is listed in the sidebar."
+            except Exception:
+                st.session_state.saved_note = "⚠️ Could not save right now. Please try again."
+        c2.caption(st.session_state.pop("saved_note", "") or
+                   ("Saved before. Click Save to update it." if st.session_state.get("request_id")
+                    else "Not saved yet. Unsaved work is lost if you refresh."))

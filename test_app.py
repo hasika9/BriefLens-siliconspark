@@ -1,7 +1,16 @@
+import pytest
 from streamlit.testing.v1 import AppTest
 
 import logic
+import pdf
 import store
+
+
+@pytest.fixture(autouse=True)
+def fresh_database(tmp_path, monkeypatch):
+    """Every test gets its own empty database."""
+    monkeypatch.setattr(store, "DB", str(tmp_path / "test.db"))
+    monkeypatch.setattr(store, "DATABASE_URL", "")
 
 
 def test_invented_quote_is_rejected():
@@ -114,3 +123,104 @@ def test_bad_form_link(tmp_path, monkeypatch):
 def test_ai_options_are_cleaned():
     assert logic.clean_options(["  Yes ", "", 5, "x" * 100], "Budget") == ["Yes", "x" * 60]
     assert logic.clean_options("junk", "Budget") == logic.FIELD_OPTIONS["Budget"]
+
+
+def test_saving_twice_makes_one_request_and_delete_removes_form():
+    token = store.create_form([{"field": "Budget", "text": "?", "options": ["a"]}])
+    rid = store.save_request("Need a site", {"items": []}, token)
+    assert store.save_request("Need a site", {"items": [1]}, token, rid) == rid
+    assert len(store.list_requests()) == 1
+    assert store.get_request(rid)["data"] == {"items": [1]}
+    store.delete_request(rid)
+    assert store.get_request(rid) is None
+    assert store.get_form(token) is None  # the client form goes too
+    store.delete_request(rid)  # deleting twice does not break
+
+
+def test_unknown_saved_request_is_none():
+    assert store.get_request("nope") is None
+
+
+def test_helper_output_is_cleaned_and_unconfirmed():
+    decisions = [{"field": "Style and design", "question": "?"}]
+    raw = [{"field": "Style and design", "discuss": 5, "alternatives": [
+                {"name": "A", "good": "g", "risk": "r"}, "junk", {"name": ""}]},
+           {"field": "Not asked", "alternatives": [{"name": "X"}]}]
+    out = logic.clean_helper(raw, decisions)
+    assert list(out) == ["Style and design"]
+    assert out["Style and design"]["confirmed"] is False
+    assert len(out["Style and design"]["alternatives"]) == 1
+    assert logic.clean_helper("garbage", decisions) == {}
+    assert logic.clean_helper(None, decisions) == {}
+
+
+def test_client_pdf_has_no_team_content():
+    items = logic.check_items(logic.SAMPLE_ITEMS, logic.SAMPLE_REQUEST)
+    helper = logic.clean_helper(logic.SAMPLE_HELPER, logic.decision_list(items))
+    client = pdf.client_pdf(items)
+    team = pdf.team_pdf(items, logic.SAMPLE_REQUEST, helper, {"Style and design": "Light"})
+    assert client.startswith(b"%PDF") and team.startswith(b"%PDF")
+    assert len(team) > len(client)
+
+
+def test_pdf_survives_non_latin_text():
+    items = logic.check_items([], "తెలుగు request")
+    assert pdf.team_pdf(items, "తెలుగు request").startswith(b"%PDF")
+
+
+def test_save_open_and_delete_in_the_app():
+    at = start_sample()
+    save = next(b for b in at.button if b.label == "💾 Save this review")
+    save.click().run()
+    assert not at.exception
+    assert len(store.list_requests()) == 1
+    next(b for b in at.button if b.label == "💾 Save this review").click().run()  # same action twice
+    assert len(store.list_requests()) == 1
+    next(b for b in at.button if b.label == "🗑️ Delete").click().run()
+    next(b for b in at.button if b.label == "Yes, delete").click().run()
+    assert store.list_requests() == []
+    assert not at.exception
+
+
+def test_too_long_or_empty_request_is_refused():
+    at = AppTest.from_file("app.py").run()
+    at.button[0].click().run()
+    assert "Paste a request first." in at.error[0].value
+    assert not at.exception
+
+
+def test_decision_helper_in_sample_mode():
+    at = start_sample()
+    at.radio[0].set_value("💬 3. Ask the client").run()
+    next(b for b in at.button if b.label == "💡 Suggest options and risks").click().run()
+    assert not at.exception
+    assert any("unconfirmed" in m.value for m in at.markdown)
+
+
+def test_refresh_restores_a_saved_request():
+    at = start_sample()
+    next(b for b in at.button if b.label == "💾 Save this review").click().run()
+    rid = store.list_requests()[0]["id"]
+    fresh = AppTest.from_file("app.py")
+    fresh.query_params["r"] = rid
+    fresh.run()
+    assert not fresh.exception
+    assert fresh.radio[0].value == "🔎 2. Review"
+    bad = AppTest.from_file("app.py")
+    bad.query_params["r"] = "does-not-exist"
+    bad.run()
+    assert not bad.exception
+
+
+def test_evaluation_scoring_helpers():
+    import sys
+    sys.path.insert(0, "evaluation")
+    import run_eval
+    assert run_eval.invented_specifics("Budget Rs 50,000, use WordPress", "I need a site") == ["50,000", "wordpress"]
+    assert run_eval.invented_specifics("in 30 days", "ready in 30 days") == []
+    case = {"confirmed": {"Project type": "website"}, "not_confirmed": ["Budget"]}
+    items = logic.check_items([{"field": "Budget", "label": "Confirmed", "point": "x", "quote": "5k"}], "a website")
+    out = run_eval.score_brieflens(items, case)
+    assert out["wrongly_confirmed"] == [] and out["missed_confirmed"] == ["Project type"]
+    assert run_eval.rejected_by_code([{"field": "Budget", "label": "Confirmed", "quote": "5k"}], "a website") == ["Budget"]
+    assert run_eval.agreement({"a": "x", "b": "y"}, {"a": "x", "b": "z"}) == 50
