@@ -4,7 +4,7 @@ Turns a vague client request into a clear brief. Every Confirmed point is quoted
 and a person approves it. **One request, two views:** a client view and a private team view.
 
 ## Try it in 2 minutes (no key needed)
-1. Open the live app link.
+1. Open the live app link. No login is needed.
 2. Turn on **Sample mode** and click **Review request**.
 3. Tick **The quote supports this point**, then click **Next** through steps 3 and 4.
 
@@ -33,7 +33,7 @@ entry, never a duplicate. After a page refresh, the same request opens again fro
 
 ### Client form
 The team clicks **Create client form** and sends the link. The client sees only the questions, each with
-suggested answers, "Other" and "Not sure". The team clicks **Use answer**, then approves it in step 2.
+suggested answers, "Other" and "Not sure". The team clicks **Use answer**: the client's own words become a Confirmed point in the brief (the client chose them, no AI reads them). The team can untick it in step 2.
 
 ### Decision helper
 For each open team decision (or one you add), the AI suggests 2 to 3 alternatives, with a benefit and a
@@ -61,10 +61,9 @@ Browser -> app.py (screens) -> logic.py (AI calls, quote check, brief) -> Gemini
   live app can use a hosted PostgreSQL database.
 
 ## Deploy (Streamlit Community Cloud)
-Main file: `app.py`. In the app's Secrets box add:
+Main file: `app.py`. In the app's Secrets box add the lines below. (Optional: `APP_PASSCODE = "your-passcode"` adds a team login; leave it out for open access.)
 
     GEMINI_API_KEY = "your-key"
-    APP_PASSCODE = "your-passcode"
     APP_URL = "https://your-app.streamlit.app"
     DATABASE_URL = "postgresql://user:password@host:5432/dbname"
 
@@ -81,7 +80,7 @@ automatically. Without it, saved data is kept in a local file and can be lost wh
 ## Known limits
 - AI output can be wrong; every point needs a person's review.
 - The vague-word list is small and fixed.
-- One shared team passcode, no separate user accounts. Saved requests are visible to everyone with the passcode.
+- No user accounts. Without a passcode, saved requests are visible to everyone who opens the app, so use sample data only.
 - Anyone with a form link can answer that form once.
 - Use sample data only: requests are sent to an AI service.
 

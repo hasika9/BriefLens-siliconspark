@@ -160,11 +160,18 @@ def form_questions(items):
 
 
 def use_answer(item, answer):
-    """Turn a client's form answer into a Confirmed item (a person still approves it)."""
+    """Turn a client's form answer into a Confirmed item.
+
+    The client chose or wrote these exact words themselves, and no AI interprets them,
+    so the team's click on "Use answer" is the approval. The team can still untick it in step 2.
+    """
     answer = answer.strip()
     if answer.lower() in ("", "not sure"):
         return False
-    return confirm_from_answer(item, answer, answer, answer)
+    if not confirm_from_answer(item, answer, answer, answer):
+        return False
+    item["approved"] = True
+    return True
 
 
 def vague_words(request):

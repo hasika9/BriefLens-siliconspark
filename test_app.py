@@ -86,7 +86,9 @@ def test_form_lifecycle(tmp_path, monkeypatch):
     assert logic.use_answer(budget, form["answers"]["Budget"])
     deadline = next(i for i in items if i["field"] == "Deadline")
     assert not logic.use_answer(deadline, form["answers"]["Deadline"])  # "Not sure" stays open
-    assert "(client answer)" not in logic.build_brief(items)  # not approved yet
+    assert "(client answer)" in logic.build_brief(items)  # the click on Use answer is the approval
+    budget["approved"] = False
+    assert "(client answer)" not in logic.build_brief(items)  # the team can untick it
     budget["approved"] = True
     assert "Budget: Rs 10,000 to Rs 50,000 (client answer)" in logic.build_brief(items)
     store.delete_form(token)
