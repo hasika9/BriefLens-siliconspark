@@ -98,11 +98,7 @@ Gemini is the model used inside the product.
 ## Team contribution
 Both members contributed equally and worked together.
 
-| Member | Role | What I actually did |
+| Member | Role | What they did |
 |---|---|---|
-| Lakshmi Sruthi Viswanadha | Research and Design Lead | Gave the UI and UX input and researched which colour
-combination works best. Talked with friends to gather their
-opinions and used them to shape the design. |
-| Hasika Dasari | Prototype and Presentation Lead | Built the prototype and improved the app. Set up the GitHub
-repository, deployed the app on Streamlit Cloud, and set up
-the database. |
+| Lakshmi Sruthi Viswanadha | Research and Design Lead | Gave the UI and UX input and researched which colour combination works best. Talked with friends to gather their opinions and used them to shape the design. |
+| Hasika Dasari | Prototype and Presentation Lead | Built the prototype and improved the app. Set up the GitHub repository, deployed the app on Streamlit Cloud, and set up the database. |
